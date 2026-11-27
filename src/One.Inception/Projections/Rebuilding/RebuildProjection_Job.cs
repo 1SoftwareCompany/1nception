@@ -91,7 +91,7 @@ public sealed class RebuildProjection_Job : InceptionJob<RebuildProjection_JobDa
 
         IProjection projectionInstance = contextAccessor.Context.ServiceProvider.GetRequiredService(projectionType) as IProjection;
 
-        var pingSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CancellationTokenSource pingSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         progressTracker.MarkProcessStart();
         foreach (string eventTypeId in projectionHandledEventTypes)
         {
