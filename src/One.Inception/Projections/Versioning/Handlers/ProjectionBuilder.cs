@@ -99,10 +99,11 @@ public sealed class ProjectionBuilder : ProcessManager, ISystemProcessManager,
         if (result == JobExecutionStatus.Running)
         {
             DateTime rescheduleFor = DateTime.UtcNow.AddSeconds(31);
-            if (processManagersTimeout.ProjectionVersionRequest.Version.ProjectionName == EventStoreIndexStatus.ContractId)
+            if (processManagersTimeout.ProjectionVersionRequest.Version.ProjectionName == EventStoreIndexStatus.ContractId
+                || processManagersTimeout.ProjectionVersionRequest.Version.ProjectionName == ProjectionVersionsHandler.ContractId)
             {
-                // The EventStoreIndexStatus is a special projection that is used to track the state of the event store index.
-                // Therefore, we need to reschedule the timeout for this projection to be sooner than the default 31 seconds.
+                // The EventStoreIndexStatus and ProjectionVersionsHandler are special projections that are used to track the state of the event store index.
+                // Therefore, we need to reschedule the timeout for these projections to be sooner than the default 31 seconds.
                 rescheduleFor = DateTime.UtcNow;
             }
 
