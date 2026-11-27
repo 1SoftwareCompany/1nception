@@ -70,7 +70,9 @@ public sealed class RebuildProjectionSequentially_Job : InceptionJob<RebuildProj
         ProjectionVersion version = Data.Version;
         Type projectionType = version.ProjectionName.GetTypeByContract();
 
-        await progressTracker.InitializeAsync(version).ConfigureAwait(false);
+        bool isStoreInitialized = await projectionStoreInitializer.InitializeAsync(version).ConfigureAwait(false);
+        if (isStoreInitialized == false)
+            return JobExecutionStatus.Running;
 
         if (await projectionVersionHelper.ShouldBeRetriedAsync(version).ConfigureAwait(false))
             return JobExecutionStatus.Running;
@@ -78,10 +80,7 @@ public sealed class RebuildProjectionSequentially_Job : InceptionJob<RebuildProj
         if (await projectionVersionHelper.ShouldBeCanceledAsync(version, Data.DueDate).ConfigureAwait(false))
             return JobExecutionStatus.Failed;
 
-        bool isStoreInitialized = await projectionStoreInitializer.InitializeAsync(version).ConfigureAwait(false);
-        if (isStoreInitialized == false)
-            return JobExecutionStatus.Running;
-
+        await progressTracker.InitializeAsync(version).ConfigureAwait(false);
         var startSignal = progressTracker.GetProgressStartedSignal();
         await signalPublisher.PublishAsync(startSignal).ConfigureAwait(false);
 

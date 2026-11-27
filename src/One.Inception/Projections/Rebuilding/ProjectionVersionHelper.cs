@@ -14,45 +14,36 @@ public class ProjectionVersionHelper
 {
     private readonly IInceptionContextAccessor contextAccessor;
     private readonly ProjectionHasher projectionHasher;
-    private readonly IInitializableProjectionStore projectionVersionInitializer;
     private readonly IProjectionReader projectionReader;
     private readonly ILogger<ProjectionVersionHelper> logger;
 
-    public ProjectionVersionHelper(IInceptionContextAccessor contextAccessor, IProjectionReader projectionReader, IInitializableProjectionStore projectionVersionInitializer, ProjectionHasher projectionHasher, ILogger<ProjectionVersionHelper> logger)
+    public ProjectionVersionHelper(IInceptionContextAccessor contextAccessor, IProjectionReader projectionReader, ProjectionHasher projectionHasher, ILogger<ProjectionVersionHelper> logger)
     {
         this.contextAccessor = contextAccessor;
         this.projectionReader = projectionReader;
-        this.projectionVersionInitializer = projectionVersionInitializer;
         this.projectionHasher = projectionHasher;
         this.logger = logger;
     }
 
-    /// <summary>
-    /// Initializing new projection version if needed
-    /// </summary>
-    /// <param name="version"></param>
-    /// <returns></returns>
-    public void InitializeNewProjectionVersion()
-    {
-        ProjectionVersion newPersistentVersion = GetNewProjectionVersion();
-        projectionVersionInitializer.InitializeAsync(newPersistentVersion);
-    }
-
     public async Task<bool> ShouldBeRetriedAsync(ProjectionVersion version)
     {
+        // System projections and normal projections follow the same logic. They are just projections.
+        // The big difference is that system projections provide metadata required for the logic. Pure inception.
+        // For that reason,
+        //  - when we detect a system projection in the flow which is not present we just ignore it.
+        //  - when we detect a normal projection in the flow which is not present we should retry it and give time to the system projections to be created and initialized.
+
         bool isVersionTrackerMissing = await IsVersionTrackerMissingAsync().ConfigureAwait(false);
         if (isVersionTrackerMissing)
         {
-            InitializeNewProjectionVersion();
-
-            if (version.ProjectionName.Equals(ProjectionVersionsHandler.ContractId, StringComparison.OrdinalIgnoreCase) == false)
-                return true;
+            if (version.ProjectionName.Equals(ProjectionVersionsHandler.ContractId, StringComparison.OrdinalIgnoreCase))
+                return false;
         }
 
-        IndexStatus indexStatus = await GetIndexStatusAsync<EventToAggregateRootId>().ConfigureAwait(false);
         Type projectionType = version.ProjectionName.GetTypeByContract();
-
         if (isVersionTrackerMissing && IsNotSystemProjection(projectionType)) return true;
+
+        IndexStatus indexStatus = await GetIndexStatusAsync<EventToAggregateRootId>().ConfigureAwait(false);
         if (indexStatus.IsNotPresent() && IsNotSystemProjection(projectionType)) return true;
 
         return false;
@@ -90,11 +81,6 @@ public class ProjectionVersionHelper
             Type eventType = @interface.GetGenericArguments().First();
             yield return eventType;
         }
-    }
-
-    private ProjectionVersion GetNewProjectionVersion()
-    {
-        return new ProjectionVersion(ProjectionVersionsHandler.ContractId, ProjectionStatus.Live, 1, projectionHasher.CalculateHash(typeof(ProjectionVersionsHandler)));
     }
 
     private async Task<bool> IsVersionTrackerMissingAsync()

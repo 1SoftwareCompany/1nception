@@ -65,6 +65,17 @@ public sealed class RebuildProjection_Job : InceptionJob<RebuildProjection_JobDa
         ProjectionVersion version = Data.Version;
         Type projectionType = version.ProjectionName.GetTypeByContract();
 
+        bool isStoreInitialized = await projectionStoreInitializer.InitializeAsync(version).ConfigureAwait(false);
+        if (isStoreInitialized == false)
+            return JobExecutionStatus.Running;
+
+        if (await projectionVersionHelper.ShouldBeRetriedAsync(version).ConfigureAwait(false))
+            return JobExecutionStatus.Running;
+
+        if (await projectionVersionHelper.ShouldBeCanceledAsync(version, Data.DueDate).ConfigureAwait(false))
+            return JobExecutionStatus.Failed;
+
+
         await progressTracker.InitializeAsync(version).ConfigureAwait(false);
         foreach (var item in Data.EventTypePaging)
         {
@@ -73,17 +84,6 @@ public sealed class RebuildProjection_Job : InceptionJob<RebuildProjection_JobDa
                 progressTracker.EventTypeProcessed[item.Type].Value = item.ProcessedCount;
             }
         }
-
-        if (await projectionVersionHelper.ShouldBeRetriedAsync(version).ConfigureAwait(false))
-            return JobExecutionStatus.Running;
-
-        if (await projectionVersionHelper.ShouldBeCanceledAsync(version, Data.DueDate).ConfigureAwait(false))
-            return JobExecutionStatus.Failed;
-
-        bool isStoreInitialized = await projectionStoreInitializer.InitializeAsync(version).ConfigureAwait(false);
-        if (isStoreInitialized == false)
-            return JobExecutionStatus.Running;
-
         var startSignal = progressTracker.GetProgressStartedSignal();
         await signalPublisher.PublishAsync(startSignal).ConfigureAwait(false);
 
