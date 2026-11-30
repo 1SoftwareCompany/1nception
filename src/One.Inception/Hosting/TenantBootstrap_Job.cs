@@ -33,7 +33,7 @@ public sealed class TenantBootstrap_Job : InceptionJob<TenantBootstrap_JobData>
 
     public bool IsFailureKept { get; private set; }
 
-    /// <param name="bootstrap">Returns false when the tenant has been removed meanwhile.</param>
+    /// <param name="bootstrap">Returns false when the tenant is no longer eligible for bootstrap.</param>
     internal void Bootstrap(Func<Task<bool>> bootstrap, string build, bool isAdded, DateTimeOffset nodeStartedAt)
     {
         this.bootstrap = bootstrap;
@@ -76,8 +76,7 @@ public sealed class TenantBootstrap_Job : InceptionJob<TenantBootstrap_JobData>
         {
             if (await bootstrap().ConfigureAwait(false) == false)
             {
-                // A removed tenant must not be marked as bootstrapped, its removal may have already been handled by the other nodes and the mark would stay.
-                logger.LogInformation("The tenant has been removed while it was being bootstrapped. It is not marked as bootstrapped");
+                logger.LogInformation("The tenant is no longer eligible for bootstrap. Its bootstrap is incomplete");
                 return JobExecutionStatus.Completed;
             }
 

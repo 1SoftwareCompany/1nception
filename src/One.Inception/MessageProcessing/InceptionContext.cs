@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -30,7 +29,7 @@ public sealed class InceptionContext
 
     public string Tenant { get; private set; }
 
-    public bool IsTenantBeingDeleted => tenantOptions?.CurrentValue.TenantsBeingDeleted?.Contains(Tenant, StringComparer.OrdinalIgnoreCase) == true;
+    public bool IsTenantBeingDeleted => tenantOptions?.CurrentValue.IsBeingDeleted(Tenant) == true;
 
     public void EnsureTenantIsNotBeingDeleted()
     {
