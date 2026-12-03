@@ -49,7 +49,7 @@ internal sealed class ClusterWideBootstrap
         DateTime waitUntil = DateTime.UtcNow.Add(timeout);
         CancellationToken stopping = serviceProvider.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None;
 
-        while (stopping.IsCancellationRequested == false)
+        while (stopping.IsCancellationRequested == false && CanBootstrap(tenant))
         {
             TenantBootstrap_Job job = null;
             JobExecutionStatus status;
@@ -61,18 +61,14 @@ internal sealed class ClusterWideBootstrap
                     TenantBootstrap_JobFactory jobFactory = scope.ServiceProvider.GetService<TenantBootstrap_JobFactory>();
                     if (jobRunner is null || jobFactory is null)
                     {
-                        await bootstrap().ConfigureAwait(false);
+                        await TryBootstrapAsync(tenant, bootstrap).ConfigureAwait(false);
                         return;
                     }
 
                     job = jobFactory.CreateJob(tenant, async () =>
                     {
                         await acknowledgement.WaitUntilAcknowledgedAsync(tenant).ConfigureAwait(false);
-                        if (IsConfigured(tenant) == false)
-                            return false; // removed meanwhile
-
-                        await bootstrap().ConfigureAwait(false);
-                        return IsConfigured(tenant);
+                        return await TryBootstrapAsync(tenant, bootstrap).ConfigureAwait(false);
                     }, isAdded, startedAt);
 
                     // a stopping node stops waiting, so the scope disposes the job runner and it releases the job to the other nodes
@@ -108,8 +104,8 @@ internal sealed class ClusterWideBootstrap
                 break;
             }
 
-            if (IsConfigured(tenant) == false)
-                return; // the tenant has been removed while waiting
+            if (CanBootstrap(tenant) == false)
+                return;
 
             if (DateTime.UtcNow >= waitUntil)
             {
@@ -122,7 +118,7 @@ internal sealed class ClusterWideBootstrap
         }
 
         if (stopping.IsCancellationRequested == false)
-            await bootstrap().ConfigureAwait(false);
+            await TryBootstrapAsync(tenant, bootstrap).ConfigureAwait(false);
     }
 
     public async Task ForgetAsync(string tenant)
@@ -164,5 +160,26 @@ internal sealed class ClusterWideBootstrap
         }
     }
 
-    private bool IsConfigured(string tenant) => monitor.CurrentValue.Tenants.Contains(tenant);
+    private async Task<bool> TryBootstrapAsync(string tenant, Func<Task> bootstrap)
+    {
+        if (CanBootstrap(tenant) == false)
+            return false;
+
+        try
+        {
+            await bootstrap().ConfigureAwait(false);
+            return CanBootstrap(tenant);
+        }
+        catch (TenantBeingDeletedException ex) when (string.Equals(ex.Tenant, tenant, StringComparison.OrdinalIgnoreCase))
+        {
+            logger.LogInformation("Skipping remaining cluster startup for tenant {tenant} because deletion has started", tenant);
+            return false;
+        }
+    }
+
+    private bool CanBootstrap(string tenant)
+    {
+        TenantsOptions options = monitor.CurrentValue;
+        return options.Tenants.Contains(tenant) && options.IsBeingDeleted(tenant) == false;
+    }
 }

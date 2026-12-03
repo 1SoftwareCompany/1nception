@@ -64,16 +64,19 @@ public sealed class Booter
         var clusterWideStartups = scanner.ScanForClusterWideStartups().ToList();
 
         await BootstrapStartupsAsync(scanner.ScanForNodeStartupsBeforeClusterWide()).ConfigureAwait(false);
-        await Task.WhenAll(tenants.Select(tenant => BootstrapClusterWideStartupsAsync(clusterWideStartups, tenant, isAdded: false))).ConfigureAwait(false);
+        await Task.WhenAll(tenants.Where(CanBootstrap).Select(tenant => BootstrapClusterWideStartupsAsync(clusterWideStartups, tenant, isAdded: false))).ConfigureAwait(false);
         await BootstrapStartupsAsync(scanner.ScanForNodeStartupsAfterClusterWide()).ConfigureAwait(false);
 
-        await BootstrapTenantStartupsAsync(scanner, tenants.Where(IsConfigured)).ConfigureAwait(false); // a tenant can be removed while the cluster wide startups wait for another node
+        await BootstrapTenantStartupsAsync(scanner, tenants.Where(CanBootstrap)).ConfigureAwait(false); // a tenant can be removed or start deletion while waiting for another node
     }
 
     private async Task OnTenantsOptionsChanged(TenantsOptions newOptions)
     {
         TenantsOptions oldOptions = Interlocked.Exchange(ref tenantOptions, newOptions);
-        var newTenants = newOptions.Tenants.Except(oldOptions.Tenants).ToArray();
+        var newTenants = newOptions.Tenants
+            .Where(tenant => newOptions.IsBeingDeleted(tenant) == false)
+            .Except(oldOptions.Tenants.Where(tenant => oldOptions.IsBeingDeleted(tenant) == false))
+            .ToArray();
         var removedTenants = oldOptions.Tenants.Except(newOptions.Tenants).ToArray();
         if (newTenants.Length == 0 && removedTenants.Length == 0)
             return;
@@ -109,7 +112,7 @@ public sealed class Booter
 
     private async Task BootstrapNewlyStartedTenantsAsync(IEnumerable<string> newTenants)
     {
-        var tenants = newTenants.Where(IsConfigured).ToArray(); // a tenant can be removed meanwhile, the next tenants change takes care of it
+        var tenants = newTenants.Where(CanBootstrap).ToArray();
         if (tenants.Length == 0)
             return;
 
@@ -117,16 +120,20 @@ public sealed class Booter
         var clusterWideStartups = scanner.ScanForClusterWideStartups().ToList();
 
         await BootstrapStartupsAsync(scanner.ScanForNodeStartupsBeforeClusterWide(), tenants).ConfigureAwait(false);
-        foreach (string tenant in tenants.Where(IsConfigured))
+        foreach (string tenant in tenants.Where(CanBootstrap))
         {
             await BootstrapClusterWideStartupsAsync(clusterWideStartups, tenant, isAdded: true).ConfigureAwait(false);
         }
         await BootstrapStartupsAsync(scanner.ScanForNodeStartupsAfterClusterWide(), tenants).ConfigureAwait(false);
 
-        await BootstrapTenantStartupsAsync(scanner, tenants.Where(IsConfigured)).ConfigureAwait(false);
+        await BootstrapTenantStartupsAsync(scanner, tenants.Where(CanBootstrap)).ConfigureAwait(false);
     }
 
-    private bool IsConfigured(string tenant) => monitor.CurrentValue.Tenants.Contains(tenant);
+    private bool CanBootstrap(string tenant)
+    {
+        TenantsOptions options = monitor.CurrentValue;
+        return options.Tenants.Contains(tenant) && options.IsBeingDeleted(tenant) == false;
+    }
 
     private Task BootstrapClusterWideStartupsAsync(List<Type> clusterWideStartups, string tenant, bool isAdded)
     {
@@ -148,8 +155,19 @@ public sealed class Booter
 
                 foreach (var tenantStartupType in tenantStartups)
                 {
-                    ITenantStartup tenantStartUp = (ITenantStartup)context.ServiceProvider.GetRequiredService(tenantStartupType);
-                    await tenantStartUp.BootstrapAsync().ConfigureAwait(false);
+                    if (context.IsTenantBeingDeleted)
+                        break;
+
+                    try
+                    {
+                        ITenantStartup tenantStartUp = (ITenantStartup)context.ServiceProvider.GetRequiredService(tenantStartupType);
+                        await tenantStartUp.BootstrapAsync().ConfigureAwait(false);
+                    }
+                    catch (TenantBeingDeletedException ex) when (string.Equals(ex.Tenant, tenant, StringComparison.OrdinalIgnoreCase))
+                    {
+                        logger.LogInformation("Skipping remaining startup for tenant {tenant} because deletion has started", tenant);
+                        break;
+                    }
                 }
             }
         }

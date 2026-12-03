@@ -13,6 +13,8 @@ public class TenantsOptions
     public IEnumerable<string> Tenants { get; set; }
 
     public IEnumerable<string> TenantsBeingDeleted { get; set; } = Array.Empty<string>();
+
+    internal bool IsBeingDeleted(string tenant) => TenantsBeingDeleted?.Contains(tenant, StringComparer.OrdinalIgnoreCase) == true;
 }
 
 public class TenantsOptionsProvider : InceptionOptionsProviderBase<TenantsOptions>
