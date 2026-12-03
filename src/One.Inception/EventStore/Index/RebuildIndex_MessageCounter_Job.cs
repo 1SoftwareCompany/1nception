@@ -36,7 +36,11 @@ public sealed class RebuildIndex_MessageCounter_Job : InceptionJob<RebuildEventC
     {
         // mynkow. this one fails
         IndexStatus indexStatus = await GetIndexStatusAsync<EventToAggregateRootId>().ConfigureAwait(false);
-        if (indexStatus.IsNotPresent()) return JobExecutionStatus.Running;
+        if (indexStatus.IsNotPresent())
+        {
+            logger.LogWarning("Deferring {inception_job_name}: EventToAggregateRootId index is not present yet.", Name);
+            return JobExecutionStatus.Running;
+        }
 
         var pingSource = new CancellationTokenSource();
         CancellationToken ct = pingSource.Token;

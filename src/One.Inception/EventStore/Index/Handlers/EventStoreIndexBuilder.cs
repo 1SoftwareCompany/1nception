@@ -2,6 +2,7 @@
 using System.Runtime.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using One.Inception.Cluster.Job;
 
 namespace One.Inception.EventStore.Index.Handlers;
@@ -12,6 +13,7 @@ public class EventStoreIndexBuilder : ProcessManager, ISystemProcessManager,
     IProcessManagerTimeoutHandle<RebuildIndexInternal>,
     IProcessManagerTimeoutHandle<EventStoreIndexRebuildTimedout>
 {
+    private static readonly ILogger logger = InceptionLogger.CreateLogger(typeof(EventStoreIndexBuilder));
     private readonly IInceptionJobRunner jobRunner;
     private readonly IRebuildIndex_EventToAggregateRootId_JobFactory jobFactory;
     private readonly RebuildIndex_MessageCounter_JobFactory messageCounterJobFactory;
@@ -52,13 +54,14 @@ public class EventStoreIndexBuilder : ProcessManager, ISystemProcessManager,
         JobExecutionStatus result = await jobRunner.ExecuteAsync(job, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (result == JobExecutionStatus.Running)
+        if (result == JobExecutionStatus.Running || result == JobExecutionStatus.Failed)
         {
-            await RequestTimeoutAsync(new RebuildIndexInternal(processManagerTimeout.EventStoreIndexRequest, DateTime.UtcNow.AddSeconds(60), processManagerTimeout.MaxDegreeOfParallelism));
-        }
-        else if (result == JobExecutionStatus.Failed)
-        {
-            // log error
+            if (processManagerTimeout.EventStoreIndexRequest.Timebox.HasExpired)
+            {
+                logger.LogError("Rebuild of index {inception_IndexId} has expired (status: {status}). Stopping retries.", processManagerTimeout.EventStoreIndexRequest.Id, result);
+                return;
+            }
+
             await RequestTimeoutAsync(new RebuildIndexInternal(processManagerTimeout.EventStoreIndexRequest, DateTime.UtcNow.AddSeconds(60), processManagerTimeout.MaxDegreeOfParallelism));
         }
         else if (result == JobExecutionStatus.Completed)
