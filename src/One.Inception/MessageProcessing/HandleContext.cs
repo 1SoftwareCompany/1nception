@@ -21,4 +21,5 @@ public class HandleContext : IWorkflowContextWithServiceProvider
     public IServiceProvider ServiceProvider { get; set; }
 
     internal IDisposable LoggerScope { get; set; }
+
 }
